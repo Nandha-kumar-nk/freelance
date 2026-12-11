@@ -364,3 +364,107 @@ class CameraLifecycle(unittest.TestCase):
             self.assertGreater(max(deltas), 5)
             self.assertGreater(capture.read_count, len(faces.frame_means) * 3)
             self.assertGreater(rendered_frames, inference_frames)
+
+    def test_thermal_view_raw_fallback_and_switches_never_emit_normal_or_restart_capture(self):
+        with tempfile.TemporaryDirectory() as d:
+            store = Store(d)
+            faces = FakeFaces()
+            camera = Camera(store, faces, d)
+            capture = FakeCapture()
+            # Start directly in thermal mode while camera.jpeg is None.
+            camera.set_view('thermal')
+            with patch('camera.cv2.VideoCapture', return_value=capture) as vc:
+                self.assertTrue(camera.start(0, False))
+                deadline = time.monotonic() + 3
+                while not camera.stream_ready() and time.monotonic() < deadline:
+                    time.sleep(.02)
+                self.assertTrue(camera.stream_ready())
+                # Verify raw fallback in thermal mode produces thermal-colormapped output, not blue-only normal frame.
+                with camera.frame_condition:
+                    camera.thermal_jpeg = None
+                    camera.jpeg_sequence = 0
+                    camera.frame_sequence += 1
+                    camera.frame_condition.notify_all()
+                gen = camera.frames()
+                chunk = next(gen)
+                jpg_start = chunk.find(b'\xff\xd8')
+                decoded = cv2.imdecode(np.frombuffer(chunk[jpg_start:], np.uint8), cv2.IMREAD_COLOR)
+                self.assertIsNotNone(decoded)
+                # Normal FakeCapture has B=180, G=0, R=0; INFERNO colormap of gray(21) is NOT pure blue (B=180, R=0).
+                self.assertFalse(decoded[:, :, 0].mean() > 150 and decoded[:, :, 2].mean() < 5)
+                # Repeated view switches must not restart capture.
+                for mode in ('normal', 'thermal', 'normal', 'thermal'):
+                    self.assertEqual(camera.set_view(mode), mode)
+                    self.assertEqual(camera.status()['view'], mode)
+                    time.sleep(.08)
+                self.assertEqual(vc.call_count, 1)
+                self.assertFalse(capture.released)
+                camera.stop()
+
+    def test_recognized_faces_status_tracks_authorized_unregistered_and_leave_return(self):
+        class ScenarioFaces(FakeFaces):
+            def __init__(self):
+                super().__init__()
+                self.mode = 'mixed'
+
+            def detect(self, frame):
+                self._record_detection(frame)
+                if self.mode == 'empty':
+                    return []
+                if self.mode == 'returned':
+                    return [((10, 10, 55, 70), np.array([1.0], dtype=np.float32))]
+                return [
+                    ((10, 10, 55, 70), np.array([1.0], dtype=np.float32)),
+                    ((60, 10, 105, 70), np.array([2.0], dtype=np.float32)),
+                    ((110, 10, 155, 70), np.array([3.0], dtype=np.float32)),
+                    ((10, 50, 55, 90), np.array([4.0], dtype=np.float32)),
+                ]
+
+            def match(self, feature, gallery):
+                idx = int(feature[0])
+                if idx == 1:
+                    return 'Alice', 0.91, 'authorized'
+                if idx == 2:
+                    return 'Bob', 0.87, 'authorized'
+                if idx == 3:
+                    return None, 0.40, 'uncertain'
+                return None, 0.12, 'unregistered'
+
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {
+            'FACE_RECOGNITION_INTERVAL_MS': '200',
+            'FACE_ALERT_INTERVAL_SECONDS': '10',
+        }):
+            store = Store(d)
+            faces = ScenarioFaces()
+            camera = Camera(store, faces, d)
+            capture = FakeCapture()
+            with patch('camera.cv2.VideoCapture', return_value=capture):
+                self.assertTrue(camera.start(0, False))
+                deadline = time.monotonic() + 3
+                while len(camera.status()['recognized_faces']) < 3 and time.monotonic() < deadline:
+                    time.sleep(.03)
+                st = camera.status()
+                by_status = st['recognized_faces']
+                auth_names = sorted(item['name'] for item in by_status if item['status'] == 'authorized')
+                unreg_items = [item for item in by_status if item['status'] == 'unregistered']
+                self.assertEqual(auth_names, ['Alice', 'Bob'])
+                self.assertEqual(len(unreg_items), 1)
+                self.assertEqual(len({item['track_id'] for item in by_status}), 3)
+                alice_track_1 = next(item['track_id'] for item in by_status if item.get('name') == 'Alice')
+
+                # Leave view for > 1.0s so track expires, then return -> must receive a new track_id.
+                faces.mode = 'empty'
+                time.sleep(1.25)
+                faces.mode = 'returned'
+                deadline = time.monotonic() + 2
+                alice_track_2 = None
+                while time.monotonic() < deadline:
+                    st2 = camera.status()
+                    match = [item for item in st2['recognized_faces'] if item.get('name') == 'Alice']
+                    if match:
+                        alice_track_2 = match[0]['track_id']
+                        break
+                    time.sleep(.03)
+                self.assertIsNotNone(alice_track_2)
+                self.assertNotEqual(alice_track_1, alice_track_2)
+                camera.stop()

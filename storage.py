@@ -28,10 +28,15 @@ class Store:
             # Preserve the original feature column and copy it once into the multi-sample gallery.
             db.execute('INSERT INTO person_embeddings(person_id,feature,time) SELECT id,feature,time FROM persons WHERE NOT EXISTS (SELECT 1 FROM person_embeddings e WHERE e.person_id=persons.id)')
             db.execute('PRAGMA foreign_keys=ON')
+            try:
+                db.execute('PRAGMA journal_mode=WAL')
+            except sqlite3.Error:
+                pass
     def settings(self):
         with self.connection() as db:
             values=dict(db.execute('SELECT key,value FROM settings').fetchall())
         return {
+            'operating_mode':values.get('operating_mode','live_camera_sim'),
             'camera_source':values.get('camera_source','webcam'),
             'webcam_index':values.get('webcam_index','0'),
             'esp32_url':values.get('esp32_url',''),
@@ -49,7 +54,8 @@ class Store:
     @contextmanager
     def connection(self):
         with self.lock:
-            db=sqlite3.connect(self.db,timeout=10); db.row_factory=sqlite3.Row
+            db=sqlite3.connect(self.db,timeout=15,check_same_thread=False); db.row_factory=sqlite3.Row
+            db.execute('PRAGMA busy_timeout=5000')
             try:
                 with db: yield db
             finally: db.close()

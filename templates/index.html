@@ -4,41 +4,58 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf" content="{{ csrf }}">
-  <title>Sentinel | Security Operations</title>
+  <title>Sentinel | AI Surveillance &amp; Security Robot</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body data-page="{{ page }}">
   <aside class="sidebar">
     <a class="brand" href="/dashboard" aria-label="Sentinel dashboard">
       <span class="brand-mark" aria-hidden="true">S</span>
-      <span><strong>Sentinel</strong><small>SECURITY OPERATIONS</small></span>
+      <span><strong>Sentinel</strong><small>AI SURVEILLANCE &amp; ROBOT</small></span>
     </a>
     <nav aria-label="Main navigation">
       {% for p, label in [('dashboard','Overview'),('register','Register person'),('persons','Authorized persons'),('events','Alerts & records'),('robot','Robot control'),('settings','Settings')] %}
       <a href="/{{ p }}" class="{{ 'active' if page == p else '' }}">{{ label }}</a>
       {% endfor %}
     </nav>
-    <div class="sidebar-footer"><span class="status-dot"></span> Monitoring workspace</div>
+    <div class="sidebar-footer"><span class="status-dot"></span> Sentinel Operations</div>
   </aside>
 
   <main>
     <header class="page-header">
       <div>
-        <p class="eyebrow">SECURITY OPERATIONS</p>
+        <p class="eyebrow">SENTINEL · AI SURVEILLANCE &amp; SECURITY ROBOT</p>
         <h1>{{ {'dashboard':'Live surveillance','register':'Register a person','persons':'Authorized persons','events':'Alerts & records','robot':'Robot control','settings':'System settings'}[page] }}</h1>
       </div>
-      <span class="header-mark" id="backendConnection" data-state="pending"><span class="status-dot"></span><span id="backendConnectionText">Connecting to server…</span></span>
+      <div class="header-badges">
+        <span class="mode-badge" id="modeBadge" data-mode="live_camera_sim">LIVE CAMERA + SIMULATION</span>
+        <span class="header-mark" id="backendConnection" data-state="pending"><span class="status-dot"></span><span id="backendConnectionText">Connecting to server…</span></span>
+      </div>
     </header>
     <p id="message" role="status" aria-live="polite"></p>
 
     {% if page == 'dashboard' %}
+    <section class="anomaly-banner" id="anomalyBanner" data-alert="normal" aria-live="assertive">
+      <div class="anomaly-main">
+        <span class="anomaly-dot" aria-hidden="true"></span>
+        <div>
+          <strong id="anomalyTitle">SYSTEM NORMAL</strong>
+          <small id="anomalyMeta">Combined temperature &amp; metal sensor status normal</small>
+        </div>
+      </div>
+      <span class="anomaly-source" id="anomalySource">NONE</span>
+    </section>
+
     <section class="stats" id="stats" aria-label="Live security summary"></section>
+
     <section class="panel camera-panel">
       <div class="panel-heading camera-heading">
-        <div><p class="eyebrow">LIVE MONITORING</p><h2>Camera feed</h2></div>
+        <div><p class="eyebrow">LIVE MONITORING</p><h2>AI Camera feed</h2></div>
         <div class="camera-controls">
           <select id="webcamDevice" aria-label="Select laptop webcam" hidden disabled><option value="">Choose webcam</option></select>
           <button type="button" id="start" class="button-primary" disabled>Start camera</button>
+          <button type="button" id="reconnect" class="button-secondary" disabled>Reconnect</button>
           <button type="button" id="stop" class="button-secondary" disabled>Stop camera</button>
         </div>
       </div>
@@ -47,27 +64,80 @@
           <button type="button" class="view-option active" data-view="normal" aria-pressed="true">Normal view</button>
           <button type="button" class="view-option" data-view="thermal" aria-pressed="false">Simulated thermal</button>
         </div>
+        <div class="camera-toolbar" role="group" aria-label="Display size, zoom, rotation, and fullscreen">
+          <select id="displaySize" aria-label="Display size">
+            <option value="fit" selected>Fit to screen</option>
+            <option value="original">Original size</option>
+            <option value="320x240">320×240</option>
+            <option value="480x360">480×360</option>
+            <option value="640x480">640×480</option>
+          </select>
+          <button type="button" id="zoomOut" class="button-tool" aria-label="Zoom out">−</button>
+          <span id="zoomLabel" class="tool-readout">100%</span>
+          <button type="button" id="zoomIn" class="button-tool" aria-label="Zoom in">+</button>
+          <button type="button" id="zoomReset" class="button-tool">Reset</button>
+          <select id="rotateAngle" aria-label="Rotate camera view">
+            <option value="0" selected>0°</option>
+            <option value="90">90°</option>
+            <option value="180">180°</option>
+            <option value="270">270°</option>
+          </select>
+          <button type="button" id="fullscreenBtn" class="button-tool">Fullscreen</button>
+        </div>
         <span class="camera-state" id="cameraState"><span class="status-dot"></span><span id="cameraStateText">Standby</span></span>
       </div>
-      <div class="camera-stage" id="cameraStage">
-        <img id="feed" alt="Live camera feed" hidden>
-        <video id="browserPreview" autoplay muted playsinline hidden aria-label="Laptop webcam preview"></video>
+      <div class="camera-stage" id="cameraStage" data-size="fit">
+        <div class="feed-viewport" id="feedViewport">
+          <img id="feed" alt="Live camera feed" hidden>
+          <video id="browserPreview" autoplay muted playsinline hidden aria-label="Laptop webcam preview"></video>
+        </div>
+        <span id="staleFrameBadge" class="stale-badge" hidden>Reconnecting…</span>
         <div id="cameraPlaceholder" class="camera-placeholder">
           <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 14h7l3-4h12l3 4h7a3 3 0 0 1 3 3v20a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V17a3 3 0 0 1 3-3Zm16 6a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm0 3a5 5 0 1 1 0 10 5 5 0 0 1 0-10Z"/></svg>
           <strong id="placeholderTitle">Camera standby</strong>
           <span id="placeholderText">Start the camera when you are ready to monitor.</span>
+          <a id="cameraSettingsLink" href="/settings" class="text-link" hidden>Update ESP32 IP in Settings →</a>
         </div>
       </div>
       <div class="camera-meta">
         <span id="cameraInfo">Select a camera source in Settings.</span>
         <label class="inline-check"><input type="checkbox" id="sound"> Alert sound</label>
       </div>
-      <p class="disclaimer">Simulated thermal vision is a display effect only; it does not measure actual heat or temperature.</p>
     </section>
+
+    <section class="panel sim-panel" id="dashboardSimPanel" hidden>
+      <div class="panel-heading">
+        <div><p class="eyebrow">SIMULATION CONTROLS</p><h2>Sensor &amp; anomaly triggers</h2></div>
+        <a href="/robot" class="text-link">Full rover &amp; speed controls →</a>
+      </div>
+      <div class="sim-quick-grid">
+        <label class="sim-toggle"><input type="checkbox" id="dashSimTemp"><span>Temperature Anomaly (GPIO15)</span></label>
+        <label class="sim-toggle"><input type="checkbox" id="dashSimMetal"><span>Metal Detection (GPIO15)</span></label>
+        <label class="sim-range">
+          <span>Ultrasonic Distance: <strong id="dashSimDistVal">120 cm</strong></span>
+          <input type="range" id="dashSimDist" min="2" max="400" step="1" value="120">
+        </label>
+        <div class="lcd-card lcd-compact" id="dashLcdPreview">
+          <small>VIRTUAL 16×2 LCD (SIMULATED)</small>
+          <code id="dashLcdLine0">SENTINEL ONLINE </code>
+          <code id="dashLcdLine1">MODE: MANUAL    </code>
+        </div>
+        <button type="button" id="dashSimReset" class="button-secondary">Reset Simulation</button>
+      </div>
+    </section>
+
     <section class="panel">
       <div class="panel-heading"><div><p class="eyebrow">ACTIVITY</p><h2>Recent alerts</h2></div><a href="/events" class="text-link">View all records <span aria-hidden="true">→</span></a></div>
       <div id="recent" class="record-list"></div>
     </section>
+
+    <details class="panel diagnostics-panel" id="dashboardDiagnostics">
+      <summary>Diagnostics &amp; Technical Details</summary>
+      <div class="diagnostics-body">
+        <div class="telemetry-grid" id="diagSummaryGrid"></div>
+        <pre class="diag-json" id="diagRawJson">Loading diagnostics…</pre>
+      </div>
+    </details>
 
     {% elif page == 'register' %}
     <section class="panel form-panel">
@@ -110,7 +180,7 @@
     {% elif page == 'events' %}
     <section class="panel">
       <div class="panel-heading records-heading"><div><p class="eyebrow">REVIEW QUEUE</p><h2>Detection records</h2></div><button type="button" id="deleteAllRecords" class="button-delete-all" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-.8 13H6.8L6 7m4 4v5m4-5v5"/></svg>Delete All Records</button></div>
-      <p class="section-intro">An unmatched face is a review signal, not proof of unauthorized entry. Confirm each alert before taking action.</p>
+      <p class="section-intro">AI detections and sensor anomalies are review signals requiring human verification.</p>
       <div id="events" class="record-list"></div>
     </section>
     <dialog id="deleteAllDialog" class="confirm-dialog" aria-labelledby="deleteAllTitle" aria-describedby="deleteAllMessage">
@@ -126,16 +196,23 @@
     </dialog>
 
     {% elif page == 'robot' %}
+    <section class="anomaly-banner" id="anomalyBanner" data-alert="normal" aria-live="assertive">
+      <div class="anomaly-main">
+        <span class="anomaly-dot" aria-hidden="true"></span>
+        <div>
+          <strong id="anomalyTitle">SYSTEM NORMAL</strong>
+          <small id="anomalyMeta">Combined temperature &amp; metal sensor status normal</small>
+        </div>
+      </div>
+      <span class="anomaly-source" id="anomalySource">NONE</span>
+    </section>
+
     <section class="panel robot-panel">
       <div class="panel-heading"><div><p class="eyebrow">ROBOT MANAGEMENT</p><h2>Controller status</h2></div><span class="robot-status" id="robotStatus"><span class="status-dot"></span> Robot Disconnected</span></div>
       <div class="robot-facts">
         <div class="robot-fact"><small>Operating mode</small><strong id="robotMode">Manual</strong></div>
         <div class="robot-fact"><small>Movement status</small><strong id="robotMovement">Stopped</strong></div>
         <div class="robot-fact"><small>Controller configuration</small><strong id="robotConfig">Not configured</strong></div>
-      </div>
-      <div class="hardware-safety" aria-live="polite">
-        <div class="panel-heading"><div><p class="eyebrow">LIVE HARDWARE TELEMETRY</p><h2>Safety and device status</h2></div><span id="telemetryAge">Waiting for connection</span></div>
-        <div class="telemetry-grid" id="telemetryGrid"><p class="helper-text">Connect the ESP32 in Settings to view live telemetry. Robot movement remains unavailable until safety checks pass.</p></div>
       </div>
       <div class="mode-control" role="group" aria-label="Operating mode">
         <button type="button" data-command="manual" class="mode-option active" aria-pressed="true">Manual mode</button>
@@ -151,28 +228,115 @@
         </div>
         <div class="robot-guidance">
           <strong id="robotNote">Robot Disconnected</strong>
-          <p>Movement controls are available after the controller acknowledges a connection. Autonomous obstacle avoidance and physical movement require the robot hardware.</p>
-          <a href="/settings" class="text-link">Configure controller <span aria-hidden="true">→</span></a>
+          <p id="robotSubnote">Manual driving runs continuously until STOP or Emergency Stop. Autonomous navigation avoids obstacles within 60 cm by turning right (~350 ms) and resuming at 65 cm.</p>
+          <div class="lcd-card" id="lcdPreview" hidden>
+            <small>VIRTUAL 16×2 I2C LCD (SIMULATED)</small>
+            <code id="lcdLine0">SENTINEL ONLINE </code>
+            <code id="lcdLine1">MODE: MANUAL    </code>
+          </div>
+          <a href="/settings" class="text-link">Configure mode &amp; hardware <span aria-hidden="true">→</span></a>
           <div class="safety-actions"><button type="button" id="emergencyStop" class="button-danger" disabled>Emergency stop</button><button type="button" id="resetEmergency" class="button-secondary" disabled>Reset emergency stop</button></div>
         </div>
       </div>
     </section>
 
+    <section class="panel speed-panel" id="speedControlPanel">
+      <div class="panel-heading">
+        <div><p class="eyebrow">MOTOR SPEED CONTROLLER</p><h2>PWM speed &amp; motor output</h2></div>
+        <span class="speed-readout"><strong id="speedPercentLabel">50%</strong> · PWM <strong id="pwmDutyLabel">128 / 255</strong></span>
+      </div>
+      <div class="speed-gauge-track" aria-label="Motor speed gauge">
+        <div class="speed-gauge-fill" id="speedGaugeFill" style="width: 50%;"></div>
+      </div>
+      <div class="speed-controls-row">
+        <label class="sim-range speed-slider-box">
+          <span>Target Speed (0–100%, 0% stops movement)</span>
+          <input type="range" id="speedSlider" min="0" max="100" step="1" value="50">
+        </label>
+        <div class="speed-presets" role="group" aria-label="Quick speed presets">
+          <button type="button" class="button-secondary speed-preset" data-speed="25">25%</button>
+          <button type="button" class="button-secondary speed-preset active" data-speed="50">50%</button>
+          <button type="button" class="button-secondary speed-preset" data-speed="75">75%</button>
+          <button type="button" class="button-secondary speed-preset" data-speed="100">100%</button>
+        </div>
+      </div>
+      <div class="motor-split">
+        <div class="motor-card"><small>Simulated Left Motor</small><strong id="leftMotorSpeed">0% (STOP)</strong></div>
+        <div class="motor-card"><small>Simulated Right Motor</small><strong id="rightMotorSpeed">0% (STOP)</strong></div>
+        <div class="motor-card"><small>Effective Output (Auto turns ≤ 60%)</small><strong id="effectiveSpeedLabel">0% · PWM 0</strong></div>
+      </div>
+    </section>
+
+    <section class="panel sim-panel" id="simulationControls" hidden>
+      <div class="panel-heading">
+        <div><p class="eyebrow">SIMULATION CONTROLS</p><h2>Disconnected hardware simulation</h2></div>
+        <button type="button" id="simResetBtn" class="button-secondary">Reset simulation</button>
+      </div>
+      <div class="sim-controls-grid">
+        <label class="sim-toggle"><input type="checkbox" id="simTempToggle"><span>Temperature anomaly</span></label>
+        <label class="sim-toggle"><input type="checkbox" id="simMetalToggle"><span>Metal detection</span></label>
+        <label class="sim-toggle"><input type="checkbox" id="simSonarFailToggle"><span>Simulated ultrasonic failure</span></label>
+        <label class="sim-toggle"><input type="checkbox" id="simConnFailToggle"><span>Simulated connection failure</span></label>
+        <label class="sim-toggle"><input type="checkbox" id="simLcdToggle" checked><span>Simulated LCD available</span></label>
+        <label class="sim-toggle"><input type="checkbox" id="simBuzzerToggle" checked><span>Simulated buzzer enabled</span></label>
+      </div>
+      <label class="sim-range sim-range-wide">
+        <span>Simulated ultrasonic distance (2–400 cm): <strong id="simDistanceValue">120 cm</strong></span>
+        <input type="range" id="simDistanceSlider" min="2" max="400" step="1" value="120">
+      </label>
+    </section>
+
+    <section class="panel">
+      <div class="panel-heading"><div><p class="eyebrow">SENSOR TELEMETRY</p><h2>Safety &amp; device telemetry</h2></div><span id="telemetryAge">Waiting for status</span></div>
+      <div class="telemetry-grid" id="telemetryGrid"><p class="helper-text">Loading telemetry…</p></div>
+    </section>
+
+    <details class="panel diagnostics-panel" id="robotDiagnostics">
+      <summary>Diagnostics &amp; Raw Telemetry JSON</summary>
+      <div class="diagnostics-body">
+        <pre class="diag-json" id="robotRawJson">Loading diagnostics…</pre>
+      </div>
+    </details>
+
     {% elif page == 'settings' %}
     <form id="settings" class="panel form-panel settings-panel">
-      <div class="panel-heading"><div><p class="eyebrow">CONNECTIONS</p><h2>Camera source</h2></div></div>
-      <label>Camera source<select id="sourceType"><option value="webcam">Laptop Webcam</option><option value="esp32">ESP32-CAM</option></select></label>
-      <label>IP Camera / ESP32-CAM address or streaming URL<input id="esp32Source" type="text" inputmode="url" placeholder="192.168.4.1 or http://camera-address:81/stream"><small>Enter an IP address or full stream URL. Used only when ESP32-CAM is selected. Laptop Webcam works without a hardware address.</small></label>
-      <label>Robot Controller API URL<input id="robotUrl" type="url" placeholder="http://controller-address"><small>Optional. Test Connection reads telemetry and sends no movement command.</small></label>
-      <p class="helper-text">Stop and start the camera to apply a changed source.</p>
+      <div class="panel-heading"><div><p class="eyebrow">OPERATING MODE</p><h2>System operation mode</h2></div></div>
+      <label>Operating mode
+        <select id="operatingMode">
+          <option value="live_camera_sim">Mode 2: Live Camera + Simulated Hardware (Default)</option>
+          <option value="simulation">Mode 1: Full Software Simulation</option>
+          <option value="hardware">Mode 3: Full Hardware Operation (Requires verification)</option>
+        </select>
+        <small>Simulation modes never send physical motor commands to the ESP32. Full Hardware mode requires explicit controller verification.</small>
+      </label>
       <div class="settings-divider"></div>
-      <div class="panel-heading"><div><p class="eyebrow">HARDWARE INTEGRATION</p><h2>Robot controller</h2></div></div>
+      <div class="panel-heading"><div><p class="eyebrow">CONNECTIONS &amp; AI</p><h2>Camera &amp; controller endpoints</h2></div></div>
+      <label>Camera source
+        <select id="sourceType">
+          <option value="esp32">ESP32-CAM</option>
+          <option value="webcam">Laptop Webcam</option>
+          <option value="simulated">Simulated Camera (Software Only)</option>
+        </select>
+      </label>
+      <label>IP Camera / ESP32-CAM address or streaming URL<input id="esp32Source" type="text" inputmode="url" placeholder="10.100.122.155 or http://10.100.122.155:81/stream"><small>Enter an IPv4 address or full MJPEG stream URL (e.g. http://10.100.122.155:81/stream).</small></label>
+      <label>Robot Controller API URL<input id="robotUrl" type="url" placeholder="http://10.100.122.155/api/command"><small>Used only for read-only connection testing or when Full Hardware mode is explicitly activated.</small></label>
+      <label class="check-row"><input type="checkbox" id="objectsEnabled"><span>Enable YOLOv8 object and pose estimation AI (COCO classes + wrist proximity review)</span></label>
+      <div class="settings-divider"></div>
+      <div class="panel-heading"><div><p class="eyebrow">HARDWARE ACTIVATION</p><h2>Save &amp; controller verification</h2></div></div>
       <div class="settings-actions">
         <button type="submit" class="button-primary">Save settings</button>
         <button type="button" id="testRobot" class="button-secondary">Test Connection</button>
+        <button type="button" id="activateHardwareBtn" class="button-secondary">Activate Hardware Mode</button>
+        <button type="button" id="deactivateHardwareBtn" class="button-secondary">Switch to Simulation</button>
       </div>
-      <p class="helper-text">Both hardware URL fields can remain empty. Laptop Webcam uses browser camera permission independently of either URL.</p>
       <p id="robotTestStatus" role="status"></p>
+      <details class="diagnostics-panel settings-diag">
+        <summary>Diagnostics &amp; Connection Notes</summary>
+        <div class="diagnostics-body">
+          <p class="helper-text">ESP32-CAM supports one direct MJPEG stream client at a time. Sentinel keeps a single upstream connection and shares frames across AI inference and dashboard viewers. Stop and start the camera after changing the source URL.</p>
+          <pre class="diag-json" id="settingsDiagJson">Save or refresh to inspect current configuration.</pre>
+        </div>
+      </details>
     </form>
     {% endif %}
   </main>

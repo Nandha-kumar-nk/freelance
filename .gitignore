@@ -9,3 +9,6 @@ tmp*/
 *.db
 *.sqlite
 *.sqlite3
+screenshots/
+.env
+.env.*
